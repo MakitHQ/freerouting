@@ -302,6 +302,13 @@ public final class RulesReader {
         } else {
           board.rules.setDefaultTraceHalfWidth(layerIndex, traceHalfwidth);
         }
+      } else if (rule instanceof Rule.MinWidthRule minWidthRule) {
+        int minTraceHalfwidth = Rule.toMinTraceHalfWidth(coordinateTransform, minWidthRule.value);
+        if (layerIndex < 0) {
+          board.rules.setDefaultMinTraceHalfWidths(minTraceHalfwidth);
+        } else {
+          board.rules.setDefaultMinTraceHalfWidth(layerIndex, minTraceHalfwidth);
+        }
       } else if (rule instanceof Rule.ClearanceRule clearanceRule) {
         Structure.setClearanceRule(
             clearanceRule, layerIndex, coordinateTransform, board.rules, stringQuote);

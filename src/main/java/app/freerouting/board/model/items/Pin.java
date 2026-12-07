@@ -686,10 +686,34 @@ public class Pin extends DrillItem implements Serializable {
    * width is smaller than the trace width to enter or leave the pin with a trace.
    */
   public int getTraceNeckdownHalfwidth(int layer) {
+    if (this.netCount() == 1) {
+      return getTraceNeckdownHalfwidth(layer, this.getNetNumber(0));
+    }
     double result = Math.max(0.5 * this.getMinWidth(layer) - 1, 1);
     int minAllowed =
         (this.board != null && this.board.rules != null)
             ? this.board.rules.getMinAllowedTraceHalfWidth()
+            : 0;
+    if (this.board != null && this.board.rules != null) {
+      for (int i = 0; i < this.netCount(); i++) {
+        minAllowed =
+            Math.max(
+                minAllowed,
+                this.board.rules.getMinAllowedTraceHalfWidth(this.getNetNumber(i), layer));
+      }
+    }
+    return Math.max((int) result, minAllowed);
+  }
+
+  /**
+   * Returns the neckdown half width for traces of {@code netNumber} on {@code layer}, clamped to at
+   * least the minimum trace half-width allowed for {@code netNumber} on {@code layer}.
+   */
+  public int getTraceNeckdownHalfwidth(int layer, int netNumber) {
+    double result = Math.max(0.5 * this.getMinWidth(layer) - 1, 1);
+    int minAllowed =
+        (this.board != null && this.board.rules != null)
+            ? this.board.rules.getMinAllowedTraceHalfWidth(netNumber, layer)
             : 0;
     return Math.max((int) result, minAllowed);
   }

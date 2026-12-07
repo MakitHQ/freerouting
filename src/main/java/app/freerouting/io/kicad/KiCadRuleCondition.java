@@ -180,6 +180,22 @@ public final class KiCadRuleCondition {
   }
 
   /**
+   * Evaluates a single-item condition (such as a {@code track_width} rule) for {@code a}. For a
+   * footprint which may have two references ({@link Item#renamedFrom()}), the result is unknown
+   * where the two references give different results.
+   */
+  public Tri evaluate(Item a) {
+    if (expression.isEmpty()) {
+      return Tri.TRUE;
+    }
+    Tri result = truth(root.eval(a, null));
+    if (a.renamedFrom() != null) {
+      result = agree(result, truth(root.eval(a.renamed(), null)));
+    }
+    return result;
+  }
+
+  /**
    * Evaluates the condition for a pair of items in both orders, as KiCad does. For a footprint
    * which may have two references ({@link Item#renamedFrom()}), the result is unknown where the two
    * references give different results.
@@ -556,10 +572,11 @@ public final class KiCadRuleCondition {
   private record Member(boolean sideA, String name, String text) implements Node {
     @Override
     public Value eval(Item a, Item b) {
-      if (!PROPERTIES.contains(name)) {
+      Item item = sideA ? a : b;
+      if (item == null || !PROPERTIES.contains(name)) {
         return new Undefined();
       }
-      return new Prop(name, sideA ? a : b);
+      return new Prop(name, item);
     }
 
     String text(Item item) {
@@ -583,6 +600,9 @@ public final class KiCadRuleCondition {
     @Override
     public Value eval(Item a, Item b) {
       Item item = sideA ? a : b;
+      if (item == null) {
+        return new Bool(Tri.UNKNOWN);
+      }
       boolean pad = item.type() == ItemType.PAD;
       String arg = args.isEmpty() ? "" : args.getFirst();
       return new Bool(

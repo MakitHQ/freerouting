@@ -588,7 +588,7 @@ public class MazeSearchEngine {
       // try evtl. neckdown at a start pin
       Item startItem = door.item;
       if (startItem instanceof Pin pin) {
-        double neckdownHalfWidth = pin.getTraceNeckdownHalfwidth(layerIndex);
+        double neckdownHalfWidth = pin.getTraceNeckdownHalfwidth(layerIndex, this.ctrl.netNumber);
         if (neckdownHalfWidth > 0) {
           halfWidth = Math.min(halfWidth, neckdownHalfWidth);
         }
@@ -1436,7 +1436,7 @@ public class MazeSearchEngine {
     Collection<TargetItemExpansionDoor> targetDoors = room.getTargetDoors();
     for (TargetItemExpansionDoor currentTargetDoor : targetDoors) {
       if (currentTargetDoor.item instanceof Pin pin) {
-        return pin.getTraceNeckdownHalfwidth(room.getLayer());
+        return pin.getTraceNeckdownHalfwidth(room.getLayer(), this.ctrl.netNumber);
       }
     }
     return 0;

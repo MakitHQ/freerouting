@@ -30,6 +30,7 @@ public final class KiCadDesignRules {
    * @param condition its condition, or null if it has none (it then applies to every pair)
    * @param clearanceUm its minimum clearance in micrometres, or null if it sets none
    * @param creepageUm its minimum creepage in micrometres, or null if it sets none
+   * @param minTrackWidthUm its minimum track width in micrometres, or null if it sets none
    * @param ignored true for {@code (severity ignore)}: KiCad then reports nothing
    * @param otherConstraints the constraints Freerouting does not translate, as written
    * @param warnings what could not be read in the rule
@@ -40,6 +41,7 @@ public final class KiCadDesignRules {
       KiCadRuleCondition condition,
       Double clearanceUm,
       Double creepageUm,
+      Double minTrackWidthUm,
       boolean ignored,
       List<String> otherConstraints,
       List<String> warnings) {}
@@ -107,6 +109,7 @@ public final class KiCadDesignRules {
     KiCadRuleCondition condition = null;
     Double clearance = null;
     Double creepage = null;
+    Double minTrackWidth = null;
     boolean ignored = false;
     List<String> other = new ArrayList<>();
     List<String> warnings = new ArrayList<>();
@@ -140,6 +143,8 @@ public final class KiCadDesignRules {
             clearance = clearance == null ? min : Math.max(clearance, min);
           } else if ("creepage".equals(type) && min != null) {
             creepage = creepage == null ? min : Math.max(creepage, min);
+          } else if ("track_width".equals(type) && min != null) {
+            minTrackWidth = minTrackWidth == null ? min : Math.max(minTrackWidth, min);
           } else {
             other.add(type + (min != null ? " " + formatMm(min) : ""));
           }
@@ -147,7 +152,8 @@ public final class KiCadDesignRules {
         default -> warnings.add("clause '" + keyword + "' not read");
       }
     }
-    return new Rule(name, layer, condition, clearance, creepage, ignored, other, warnings);
+    return new Rule(
+        name, layer, condition, clearance, creepage, minTrackWidth, ignored, other, warnings);
   }
 
   /** A length in micrometres, written in millimetres for messages. */

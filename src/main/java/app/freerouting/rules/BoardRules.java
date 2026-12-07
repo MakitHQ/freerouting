@@ -179,7 +179,9 @@ public class BoardRules implements Serializable {
   /** Returns the trace half-width used for routing with the input net on the input layer. */
   public int getTraceHalfWidth(int netNumber, int layer) {
     Net currentNet = nets.get(netNumber);
-    return Math.max(currentNet.getNetClass().getTraceHalfWidth(layer), minAllowedTraceHalfWidth);
+    return Math.max(
+        currentNet.getNetClass().getTraceHalfWidth(layer),
+        getMinAllowedTraceHalfWidth(netNumber, layer));
   }
 
   /**
@@ -237,9 +239,34 @@ public class BoardRules implements Serializable {
     return minAllowedTraceHalfWidth;
   }
 
+  /**
+   * Returns the narrowest trace half-width allowed for {@code netNumber} on {@code layer},
+   * combining the board-wide minimum with any per-net-class minimum (0 when neither is set).
+   */
+  public int getMinAllowedTraceHalfWidth(int netNumber, int layer) {
+    int result = this.minAllowedTraceHalfWidth;
+    if (netNumber > 0 && this.nets != null) {
+      Net currentNet = this.nets.get(netNumber);
+      if (currentNet != null && currentNet.getNetClass() != null) {
+        result = Math.max(result, currentNet.getNetClass().getMinTraceHalfWidth(layer));
+      }
+    }
+    return result;
+  }
+
   /** Erik Gavriluk (freerouting.net): sets the narrowest trace half-width allowed (0: no limit). */
   public void setMinAllowedTraceHalfWidth(int value) {
     this.minAllowedTraceHalfWidth = Math.max(0, value);
+  }
+
+  /** Sets the default net class's minimum trace half-width on {@code layer}. */
+  public void setDefaultMinTraceHalfWidth(int layer, int value) {
+    this.getDefaultNetClass().setMinTraceHalfWidth(layer, value);
+  }
+
+  /** Sets the default net class's minimum trace half-width on all layers. */
+  public void setDefaultMinTraceHalfWidths(int value) {
+    this.getDefaultNetClass().setMinTraceHalfWidth(value);
   }
 
   /** Returns the biggest of all default trace half-widths. */
@@ -342,9 +369,11 @@ public class BoardRules implements Serializable {
   /** Returns an empty new net rule with an internally created name. */
   public NetClass getNewNetClass() {
     NetClass result = this.netClasses.append(this.layerStructure, this.clearanceMatrix);
-    result.setTraceClearanceClass(this.getDefaultNetClass().getTraceClearanceClass());
+    NetClass defaultClass = this.getDefaultNetClass();
+    result.setTraceClearanceClass(defaultClass.getTraceClearanceClass());
     result.setViaRule(this.getDefaultViaRule());
-    result.setTraceHalfWidth(this.getDefaultNetClass().getTraceHalfWidth(0));
+    result.setTraceHalfWidth(defaultClass.getTraceHalfWidth(0));
+    copyDefaultMinTraceHalfWidths(defaultClass, result);
     return result;
   }
 
@@ -352,9 +381,11 @@ public class BoardRules implements Serializable {
   public NetClass getNewNetClass(String name) {
     NetClass result =
         this.netClasses.append(name, this.layerStructure, this.clearanceMatrix, false);
-    result.setTraceClearanceClass(this.getDefaultNetClass().getTraceClearanceClass());
+    NetClass defaultClass = this.getDefaultNetClass();
+    result.setTraceClearanceClass(defaultClass.getTraceClearanceClass());
     result.setViaRule(this.getDefaultViaRule());
-    result.setTraceHalfWidth(this.getDefaultNetClass().getTraceHalfWidth(0));
+    result.setTraceHalfWidth(defaultClass.getTraceHalfWidth(0));
+    copyDefaultMinTraceHalfWidths(defaultClass, result);
     return result;
   }
 
@@ -409,6 +440,7 @@ public class BoardRules implements Serializable {
     newClass.setViaRule(defaultClass.getViaRule());
     newClass.setTraceHalfWidth(defaultClass.getTraceHalfWidth(0));
     newClass.setTraceClearanceClass(defaultClass.getTraceClearanceClass());
+    copyDefaultMinTraceHalfWidths(defaultClass, newClass);
     return newClass;
   }
 
@@ -429,7 +461,18 @@ public class BoardRules implements Serializable {
     newClass.setViaRule(defaultClass.getViaRule());
     newClass.setTraceHalfWidth(defaultClass.getTraceHalfWidth(0));
     newClass.setTraceClearanceClass(defaultClass.getTraceClearanceClass());
+    copyDefaultMinTraceHalfWidths(defaultClass, newClass);
     return newClass;
+  }
+
+  private static void copyDefaultMinTraceHalfWidths(NetClass source, NetClass target) {
+    if (!source.hasMinTraceHalfWidth()) {
+      return;
+    }
+    int count = Math.min(source.layerCount(), target.layerCount());
+    for (int i = 0; i < count; i++) {
+      target.setMinTraceHalfWidth(i, source.getMinTraceHalfWidth(i));
+    }
   }
 
   /** Returns the default via rule for routing, or null if no via rule exists. */

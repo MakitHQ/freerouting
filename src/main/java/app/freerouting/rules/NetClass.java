@@ -16,6 +16,7 @@ public class NetClass implements Serializable, ItemInfoPrinter.Printable {
   private final ClearanceMatrix clearanceMatrix;
   private final LayerStructure boardLayerStructure;
   private final int[] traceHalfWidthArr;
+  private int[] minTraceHalfWidthArr;
   private final boolean[] activeRoutingLayerArr;
 
   /**
@@ -56,6 +57,7 @@ public class NetClass implements Serializable, ItemInfoPrinter.Printable {
     this.boardLayerStructure = layerStructure;
     this.clearanceMatrix = clearanceMatrix;
     this.traceHalfWidthArr = new int[layerStructure.layers.length];
+    this.minTraceHalfWidthArr = new int[layerStructure.layers.length];
     this.activeRoutingLayerArr = new boolean[layerStructure.layers.length];
     for (int i = 0; i < layerStructure.layers.length; i++) {
       this.activeRoutingLayerArr[i] = layerStructure.layers[i].isSignal;
@@ -109,9 +111,66 @@ public class NetClass implements Serializable, ItemInfoPrinter.Printable {
     return traceHalfWidthArr[layer];
   }
 
+  private int[] ensureMinTraceHalfWidthArr() {
+    if (this.minTraceHalfWidthArr == null) {
+      this.minTraceHalfWidthArr = new int[this.traceHalfWidthArr.length];
+    }
+    return this.minTraceHalfWidthArr;
+  }
+
   /**
-   * Copies every setting of {@code other} into this class, except its name: trace widths, routing
-   * layers, clearance classes, via rule, autorouter flags and length and meander constraints.
+   * Sets the minimum allowed trace half-width for automatic necking on all layers (0 means no
+   * per-class minimum).
+   */
+  public void setMinTraceHalfWidth(int value) {
+    Arrays.fill(ensureMinTraceHalfWidthArr(), Math.max(0, value));
+  }
+
+  /**
+   * Sets the minimum allowed trace half-width for automatic necking on {@code layer} (0 means no
+   * per-class minimum).
+   */
+  public void setMinTraceHalfWidth(int layer, int value) {
+    int[] arr = ensureMinTraceHalfWidthArr();
+    if (layer < 0 || layer >= arr.length) {
+      FRLogger.warn("NetClass.setMinTraceHalfWidth: layer out of range");
+      return;
+    }
+    arr[layer] = Math.max(0, value);
+  }
+
+  /**
+   * Returns the minimum allowed trace half-width for automatic necking on {@code layer}, or 0 when
+   * no per-class minimum is set.
+   */
+  public int getMinTraceHalfWidth(int layer) {
+    if (this.minTraceHalfWidthArr == null) {
+      return 0;
+    }
+    if (layer < 0 || layer >= this.minTraceHalfWidthArr.length) {
+      FRLogger.warn("NetClass.getMinTraceHalfWidth: layer out of range");
+      return 0;
+    }
+    return this.minTraceHalfWidthArr[layer];
+  }
+
+  /** Returns true if any layer of this net class has a positive minimum trace half-width. */
+  public boolean hasMinTraceHalfWidth() {
+    if (this.minTraceHalfWidthArr == null) {
+      return false;
+    }
+    for (int value : this.minTraceHalfWidthArr) {
+      if (value > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Copies every setting of {@code other} into this class, except its name: trace widths, minimum
+   * trace widths, routing layers, clearance classes, via rule, autorouter flags and length and
+   * meander constraints.
    */
   public void copySettingsFrom(NetClass other) {
     System.arraycopy(
@@ -120,6 +179,16 @@ public class NetClass implements Serializable, ItemInfoPrinter.Printable {
         this.traceHalfWidthArr,
         0,
         Math.min(other.traceHalfWidthArr.length, this.traceHalfWidthArr.length));
+    int[] targetMinArr = ensureMinTraceHalfWidthArr();
+    Arrays.fill(targetMinArr, 0);
+    if (other.minTraceHalfWidthArr != null) {
+      System.arraycopy(
+          other.minTraceHalfWidthArr,
+          0,
+          targetMinArr,
+          0,
+          Math.min(other.minTraceHalfWidthArr.length, targetMinArr.length));
+    }
     System.arraycopy(
         other.activeRoutingLayerArr,
         0,

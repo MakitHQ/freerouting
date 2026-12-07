@@ -54,6 +54,9 @@ public abstract class Rule {
         } else if (currentToken == Keyword.WIDTH) {
           // this is a "(width" rule
           currentRule = readWidthRule(scanner);
+        } else if (Keyword.matches(currentToken, Keyword.MIN_WIDTH)) {
+          // this is a "(min_width" rule
+          currentRule = readMinWidthRule(scanner);
         } else if (currentToken == Keyword.CLEARANCE) {
           // this is a "(clear" rule
           currentRule = readClearanceRule(scanner);
@@ -131,6 +134,28 @@ public abstract class Rule {
     return new WidthRule(value);
   }
 
+  public static MinWidthRule readMinWidthRule(IJFlexScanner scanner) {
+    double value = scanner.nextDouble();
+
+    if (!scanner.nextClosingBracket()) {
+      return null;
+    }
+
+    return new MinWidthRule(value);
+  }
+
+  /**
+   * Converts a DSN minimum trace width to board half-width units, rounding up so the router never
+   * drops below the requested minimum width.
+   */
+  public static int toMinTraceHalfWidth(
+      app.freerouting.io.CoordinateTransform coordinateTransform, double dsnWidth) {
+    if (dsnWidth <= 0) {
+      return 0;
+    }
+    return (int) Math.ceil(coordinateTransform.dsnToBoard(dsnWidth) / 2.0);
+  }
+
   public static void writeScope(NetClass netClass, WriteScopeParameter scopeParameter)
       throws IOException {
     scopeParameter.file.startScope();
@@ -143,9 +168,19 @@ public abstract class Rule {
     scopeParameter.file.write("(width ");
     scopeParameter.file.write(String.valueOf(traceWidth));
     scopeParameter.file.write(")");
+    int defaultMinTraceHalfWidth = netClass.getMinTraceHalfWidth(0);
+    if (defaultMinTraceHalfWidth > 0) {
+      double minTraceWidth =
+          2 * scopeParameter.coordinateTransform.boardToDsn(defaultMinTraceHalfWidth);
+      scopeParameter.file.newLine();
+      scopeParameter.file.write("(min_width ");
+      scopeParameter.file.write(String.valueOf(minTraceWidth));
+      scopeParameter.file.write(")");
+    }
     scopeParameter.file.endScope();
     for (int i = 1; i < scopeParameter.board.layerStructure.layers.length; i++) {
-      if (netClass.getTraceHalfWidth(i) != defaultTraceHalfWidth) {
+      if (netClass.getTraceHalfWidth(i) != defaultTraceHalfWidth
+          || netClass.getMinTraceHalfWidth(i) != defaultMinTraceHalfWidth) {
         writeLayerRule(netClass, i, scopeParameter);
       }
     }
@@ -171,6 +206,15 @@ public abstract class Rule {
     scopeParameter.file.write("(width ");
     scopeParameter.file.write(String.valueOf(traceWidth));
     scopeParameter.file.write(") ");
+    int currentMinTraceHalfWidth = netClass.getMinTraceHalfWidth(layerIndex);
+    if (currentMinTraceHalfWidth > 0) {
+      double minTraceWidth =
+          2 * scopeParameter.coordinateTransform.boardToDsn(currentMinTraceHalfWidth);
+      scopeParameter.file.newLine();
+      scopeParameter.file.write("(min_width ");
+      scopeParameter.file.write(String.valueOf(minTraceWidth));
+      scopeParameter.file.write(") ");
+    }
     scopeParameter.file.endScope();
     scopeParameter.file.endScope();
   }
@@ -184,11 +228,20 @@ public abstract class Rule {
     double traceWidth =
         2
             * scopeParameter.coordinateTransform.boardToDsn(
-                scopeParameter.board.rules.getDefaultNetClass().getTraceHalfWidth(0));
+                scopeParameter.board.rules.getDefaultNetClass().getTraceHalfWidth(layer));
     scopeParameter.file.newLine();
     scopeParameter.file.write("(width ");
     scopeParameter.file.write(String.valueOf(traceWidth));
     scopeParameter.file.write(")");
+    int minTraceHalfWidth =
+        scopeParameter.board.rules.getDefaultNetClass().getMinTraceHalfWidth(layer);
+    if (minTraceHalfWidth > 0) {
+      double minTraceWidth = 2 * scopeParameter.coordinateTransform.boardToDsn(minTraceHalfWidth);
+      scopeParameter.file.newLine();
+      scopeParameter.file.write("(min_width ");
+      scopeParameter.file.write(String.valueOf(minTraceWidth));
+      scopeParameter.file.write(")");
+    }
     // write the default clearance rule
     int defaultClNo = BoardRules.defaultClearanceClass();
     int defaultBoardClearance =
@@ -330,6 +383,15 @@ public abstract class Rule {
     public final double value;
 
     public WidthRule(double value) {
+      this.value = value;
+    }
+  }
+
+  public static class MinWidthRule extends Rule {
+
+    public final double value;
+
+    public MinWidthRule(double value) {
       this.value = value;
     }
   }

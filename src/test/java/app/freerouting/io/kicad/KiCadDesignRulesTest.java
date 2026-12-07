@@ -84,7 +84,8 @@ class KiCadDesignRulesTest {
             (version 1)
             # a comment
             (rule "a" (layer outer) (condition "A.NetClass == 'HV'")
-              (constraint clearance (min 0.5mm)) (constraint track_width (min 10mil)))
+              (constraint clearance (min 0.5mm)) (constraint track_width (min 10mil))
+              (constraint via_diameter (min 0.4mm)))
             (rule b (constraint clearance (min 20mil)) (severity ignore))
             (rule "c" (constraint clearance (min 0.3)) (constraint creepage (min 1in)))
             """,
@@ -93,7 +94,8 @@ class KiCadDesignRulesTest {
     assertEquals(3, list.size());
     assertEquals("outer", list.get(0).layer());
     assertEquals(500.0, list.get(0).clearanceUm(), 1e-9);
-    assertEquals(List.of("track_width 0.2540 mm"), list.get(0).otherConstraints());
+    assertEquals(254.0, list.get(0).minTrackWidthUm(), 1e-9);
+    assertEquals(List.of("via_diameter 0.4000 mm"), list.get(0).otherConstraints());
     assertEquals(508.0, list.get(1).clearanceUm(), 1e-9);
     assertTrue(list.get(1).ignored());
     assertNull(list.get(1).condition());

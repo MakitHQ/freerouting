@@ -1000,9 +1000,9 @@ public final class ExitStubs {
     int w = box.width();
     int h = box.height();
     IntPoint centre = centre(pin);
-    int classHalf = netClass.getTraceHalfWidth(layer);
-    int minHalf = board.rules.getMinAllowedTraceHalfWidth();
-    int half = minHalf > 0 ? minHalf : classHalf;
+    int classHalf = board.rules.getTraceHalfWidth(net, layer);
+    int minHalf = board.rules.getMinAllowedTraceHalfWidth(net, layer);
+    int half = minHalf > 0 ? Math.min(minHalf, classHalf) : classHalf;
     int traceClass = netClass.getTraceClearanceClass();
     if (w == h || Math.max(w, h) < 3 * Math.min(w, h) / 2) {
       return diagonalOutward(

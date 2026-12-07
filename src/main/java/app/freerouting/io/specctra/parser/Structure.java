@@ -189,6 +189,8 @@ public class Structure extends ScopeKeyword {
       boolean writeLayerRule =
           scopeParameter.board.rules.getDefaultNetClass().getTraceHalfWidth(i)
                   != scopeParameter.board.rules.getDefaultNetClass().getTraceHalfWidth(0)
+              || scopeParameter.board.rules.getDefaultNetClass().getMinTraceHalfWidth(i)
+                  != scopeParameter.board.rules.getDefaultNetClass().getMinTraceHalfWidth(0)
               || !clearanceEquals(scopeParameter.board.rules.clearanceMatrix, i, 0);
       Layer.writeScope(scopeParameter, i, writeLayerRule);
     }
@@ -658,6 +660,10 @@ public class Structure extends ScopeKeyword {
                 + (traceHalfwidth * 2 / 40000.0)
                 + " mm)");
         boardRules.setDefaultTraceHalfWidths(traceHalfwidth);
+      } else if (currentObject instanceof Rule.MinWidthRule rule) {
+        int minTraceHalfwidth =
+            Rule.toMinTraceHalfWidth(scopeParameter.coordinateTransform, rule.value);
+        boardRules.setDefaultMinTraceHalfWidths(minTraceHalfwidth);
       } else if (currentObject instanceof Rule.MeanderRule rule) {
         NetMeanderConstraint currentDefault =
             boardRules.getDefaultMeanderConstraint(MeanderPatternType.SINGLE_TRACK);
@@ -677,6 +683,10 @@ public class Structure extends ScopeKeyword {
           int traceHalfwidth =
               (int) Math.round(scopeParameter.coordinateTransform.dsnToBoard(wireWidth) / 2);
           boardRules.setDefaultTraceHalfWidth(layerIndex, traceHalfwidth);
+        } else if (currentObject instanceof Rule.MinWidthRule rule) {
+          int minTraceHalfwidth =
+              Rule.toMinTraceHalfWidth(scopeParameter.coordinateTransform, rule.value);
+          boardRules.setDefaultMinTraceHalfWidth(layerIndex, minTraceHalfwidth);
         } else if (currentObject instanceof Rule.ClearanceRule currentRule) {
           setClearanceRule(
               currentRule,

@@ -57,6 +57,7 @@ public class Keyword {
   public static final Keyword LOGICAL_PART = new Keyword("logical_part");
   public static final Keyword LOGICAL_PART_MAPPING = new Keyword("logical_part_mapping");
   public static final Keyword MEANDER_PATTERN = new Keyword("meander_pattern");
+  public static final Keyword MIN_WIDTH = new Keyword("min_width");
   public static final Keyword NET = new Keyword("net");
   public static final Keyword NETWORK_OUT = new Keyword("network_out");
   public static final ScopeKeyword NETWORK_SCOPE = new Network();

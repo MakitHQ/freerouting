@@ -356,12 +356,15 @@ final class AutorouteConnectionRouter {
       TimeLimit timeLimit,
       boolean planned,
       boolean quiet) {
-    int neckHalfWidth = AutorouteControl.neckHalfWidth(router.board, router.settings);
+    int[] neckHalfWidths = new int[originalControl.layerCount];
     boolean narrowerSomewhere = false;
     for (int i = 0; i < originalControl.layerCount; i++) {
-      if (originalControl.layerActive[i] && originalControl.traceHalfWidth[i] > neckHalfWidth) {
+      neckHalfWidths[i] =
+          AutorouteControl.neckHalfWidth(router.board, router.settings, routeNetNo, i);
+      if (originalControl.layerActive[i]
+          && neckHalfWidths[i] > 0
+          && originalControl.traceHalfWidth[i] > neckHalfWidths[i]) {
         narrowerSomewhere = true;
-        break;
       }
     }
     if (!narrowerSomewhere) {
@@ -376,8 +379,11 @@ final class AutorouteConnectionRouter {
     neckControl.netsNotToRip = originalControl.netsNotToRip;
     neckControl.removeUnconnectedVias = router.isRemoveUnconnectedVias();
     for (int i = 0; i < neckControl.layerCount; i++) {
+      if (neckHalfWidths[i] <= 0) {
+        continue;
+      }
       int compensation = neckControl.compensatedTraceHalfWidth[i] - neckControl.traceHalfWidth[i];
-      neckControl.traceHalfWidth[i] = Math.min(neckControl.traceHalfWidth[i], neckHalfWidth);
+      neckControl.traceHalfWidth[i] = Math.min(neckControl.traceHalfWidth[i], neckHalfWidths[i]);
       neckControl.compensatedTraceHalfWidth[i] = neckControl.traceHalfWidth[i] + compensation;
       neckControl.updateTraceClearanceOffset(i, router.board);
     }

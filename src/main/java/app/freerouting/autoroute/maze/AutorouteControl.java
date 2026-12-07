@@ -511,4 +511,19 @@ public class AutorouteControl {
                 Unit.scale(neckWidthUm * boardResolution, Unit.UM, board.communication.unit));
     return Math.max(Math.max(1, neckWidth / 2), board.rules.getMinAllowedTraceHalfWidth());
   }
+
+  /**
+   * Returns the narrowest automatic necking half-width allowed for {@code netNumber} on {@code
+   * layer} in board units, combining {@code neck_width_um}, the board-wide minimum allowed trace
+   * half-width, and any per-net-class minimum trace half-width.
+   */
+  public static int neckHalfWidth(
+      RoutingBoard board, RouterSettings settings, int netNumber, int layer) {
+    int baseNeck = neckHalfWidth(board, settings);
+    int netMin =
+        (board != null && board.rules != null)
+            ? board.rules.getMinAllowedTraceHalfWidth(netNumber, layer)
+            : 0;
+    return Math.max(baseNeck, netMin);
+  }
 }

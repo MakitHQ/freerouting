@@ -60,7 +60,8 @@ public class NetClasses implements Serializable {
   public NetClass find(int traceHalfWidth, int traceClearanceClass, ViaRule viaRule) {
     for (NetClass currentClass : this.classArr) {
       if (currentClass.getTraceClearanceClass() == traceClearanceClass
-          && currentClass.getViaRule() == viaRule) {
+          && currentClass.getViaRule() == viaRule
+          && !currentClass.hasMinTraceHalfWidth()) {
         boolean traceWidthsEqual = true;
         for (int i = 0; i < currentClass.layerCount(); i++) {
           if (currentClass.getTraceHalfWidth(i) != traceHalfWidth) {
@@ -85,6 +86,7 @@ public class NetClasses implements Serializable {
     for (NetClass currentClass : this.classArr) {
       if (currentClass.getTraceClearanceClass() == traceClearanceClass
           && currentClass.getViaRule() == viaRule
+          && !currentClass.hasMinTraceHalfWidth()
           && traceHalfWidthArr.length == currentClass.layerCount()) {
         boolean traceWidthsEqual = true;
         for (int i = 0; i < currentClass.layerCount(); i++) {

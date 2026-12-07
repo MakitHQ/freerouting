@@ -640,24 +640,24 @@ public final class FoundConnectionInserter {
     int baseHalfWidth = ctrl.traceHalfWidth[layer];
     LinkedHashSet<Integer> candidateHalfWidths = new LinkedHashSet<>();
     if (startPin != null && startPin.isOnLayer(layer)) {
-      candidateHalfWidths.add(startPin.getTraceNeckdownHalfwidth(layer));
+      candidateHalfWidths.add(startPin.getTraceNeckdownHalfwidth(layer, ctrl.netNumber));
     }
     if (endPin != null && endPin.isOnLayer(layer)) {
-      candidateHalfWidths.add(endPin.getTraceNeckdownHalfwidth(layer));
+      candidateHalfWidths.add(endPin.getTraceNeckdownHalfwidth(layer, ctrl.netNumber));
     }
-    // neck_width_um is the narrowest trace the user allows; the necked retry already routes at
-    // that width, so percentage narrowing below it would produce traces the board house cannot
-    // make. Pin-neckdown candidates above stay consistent with insertNeckdown so a trace can still
-    // enter a pad whose neckdown width is below neck_width_um.
-    int minHalfWidth = AutorouteControl.neckHalfWidth(board, ctrl.settings);
+    // neck_width_um and any per-net-class min_width bound the narrowest trace the board allows;
+    // clamp percentage narrowing steps at that floor so nets with a per-class minimum above 3/4
+    // of nominal width still try their minimum width without going below it.
+    int minHalfWidth = AutorouteControl.neckHalfWidth(board, ctrl.settings, ctrl.netNumber, layer);
     for (int pctHalfWidth :
         new int[] {
           Math.max(1, (baseHalfWidth * 3) / 4),
           Math.max(1, (baseHalfWidth * 3) / 5),
           Math.max(1, baseHalfWidth / 2)
         }) {
-      if (pctHalfWidth >= minHalfWidth) {
-        candidateHalfWidths.add(pctHalfWidth);
+      int candidate = Math.max(pctHalfWidth, minHalfWidth);
+      if (candidate < baseHalfWidth) {
+        candidateHalfWidths.add(candidate);
       }
     }
 
@@ -763,7 +763,7 @@ public final class FoundConnectionInserter {
       return null;
     }
 
-    int neckDownHalfwidth = pin.getTraceNeckdownHalfwidth(layer);
+    int neckDownHalfwidth = pin.getTraceNeckdownHalfwidth(layer, ctrl.netNumber);
     if (neckDownHalfwidth >= ctrl.traceHalfWidth[layer]) {
       return null;
     }

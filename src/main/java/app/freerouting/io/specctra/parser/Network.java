@@ -509,6 +509,9 @@ public class Network extends ScopeKeyword {
       if (currentRule instanceof Rule.WidthRule rule1) {
         int traceHalfwidth = (int) Math.round(coordinateTransform.dsnToBoard(rule1.value / 2));
         boardNetClass.setTraceHalfWidth(traceHalfwidth);
+      } else if (currentRule instanceof Rule.MinWidthRule rule1) {
+        int minTraceHalfwidth = Rule.toMinTraceHalfWidth(coordinateTransform, rule1.value);
+        boardNetClass.setMinTraceHalfWidth(minTraceHalfwidth);
       } else if (currentRule instanceof Rule.ClearanceRule rule) {
         addClearanceRule(board.rules, boardNetClass, rule, -1, coordinateTransform);
         clearanceRuleFound = true;
@@ -544,6 +547,9 @@ public class Network extends ScopeKeyword {
           if (currentRule instanceof Rule.WidthRule rule1) {
             int traceHalfwidth = (int) Math.round(coordinateTransform.dsnToBoard(rule1.value / 2));
             boardNetClass.setTraceHalfWidth(layerIndex, traceHalfwidth);
+          } else if (currentRule instanceof Rule.MinWidthRule rule1) {
+            int minTraceHalfwidth = Rule.toMinTraceHalfWidth(coordinateTransform, rule1.value);
+            boardNetClass.setMinTraceHalfWidth(layerIndex, minTraceHalfwidth);
           } else if (currentRule instanceof Rule.ClearanceRule rule) {
             addClearanceRule(board.rules, boardNetClass, rule, layerIndex, coordinateTransform);
             clearanceRuleFound = true;
@@ -1706,6 +1712,30 @@ public class Network extends ScopeKeyword {
             }
             netRule.setTraceHalfWidth(traceHalfwidth);
             boardNet.setClass(netRule);
+          } else if (currentObject instanceof Rule.MinWidthRule rule) {
+            int minTraceHalfwidth = Rule.toMinTraceHalfWidth(coordinateTransform, rule.value);
+            app.freerouting.rules.NetClass netRule = boardNet.getNetClass();
+            if (netRule == null || netRule == board.rules.getDefaultNetClass()) {
+              netRule = board.rules.getNewNetClass();
+              netRule.copySettingsFrom(board.rules.getDefaultNetClass());
+              boardNet.setClass(netRule);
+            } else {
+              boolean shared = false;
+              for (int i = 1; i <= board.rules.nets.maxNetNumber(); i++) {
+                app.freerouting.rules.Net other = board.rules.nets.get(i);
+                if (other != null && other != boardNet && other.getNetClass() == netRule) {
+                  shared = true;
+                  break;
+                }
+              }
+              if (shared) {
+                app.freerouting.rules.NetClass cloned = board.rules.getNewNetClass();
+                cloned.copySettingsFrom(netRule);
+                netRule = cloned;
+                boardNet.setClass(netRule);
+              }
+            }
+            netRule.setMinTraceHalfWidth(minTraceHalfwidth);
           } else if (currentObject instanceof Rule.LengthRule rule) {
             double max =
                 (rule.maxLength > 0) ? coordinateTransform.dsnToBoard(rule.maxLength) : 0.0;

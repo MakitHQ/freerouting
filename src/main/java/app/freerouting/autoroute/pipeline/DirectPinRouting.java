@@ -10,7 +10,6 @@ import app.freerouting.board.model.items.Pin;
 import app.freerouting.board.model.items.Trace;
 import app.freerouting.board.model.items.Via;
 import app.freerouting.board.model.structure.FixedState;
-import app.freerouting.board.model.structure.Unit;
 import app.freerouting.core.StoppableThread;
 import app.freerouting.core.scoring.BoardStatistics;
 import app.freerouting.datastructures.TimeLimit;
@@ -138,8 +137,8 @@ final class DirectPinRouting {
       return new AutorouteAttemptResult(AutorouteAttemptState.FAILED, "Pin layer is inactive.");
     }
     if (neck) {
-      int neckHalfWidth = neckHalfWidth(board, settings);
-      if (neckHalfWidth >= control.traceHalfWidth[layer]) {
+      int neckHalfWidth = AutorouteControl.neckHalfWidth(board, settings, net, layer);
+      if (neckHalfWidth <= 0 || neckHalfWidth >= control.traceHalfWidth[layer]) {
         return new AutorouteAttemptResult(
             AutorouteAttemptState.FAILED, "Neck width is not narrower than the class width.");
       }
@@ -160,16 +159,6 @@ final class DirectPinRouting {
             false);
     return engine.autorouteConnection(
         pin.getConnectedSet(net), pin.getUnconnectedSet(net), control, new TreeSet<>(), null);
-  }
-
-  private static int neckHalfWidth(RoutingBoard board, RouterSettings settings) {
-    int resolution = Math.max(1, board.communication.resolution);
-    int neckWidth =
-        (int)
-            Math.round(
-                Unit.scale(
-                    settings.getNeckWidthUm() * resolution, Unit.UM, board.communication.unit));
-    return Math.max(Math.max(1, neckWidth / 2), board.rules.getMinAllowedTraceHalfWidth());
   }
 
   private static boolean touchesPlane(Set<Item> source) {

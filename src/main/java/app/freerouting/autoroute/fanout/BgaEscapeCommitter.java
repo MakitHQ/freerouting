@@ -185,10 +185,12 @@ public final class BgaEscapeCommitter {
       Net net = (board.rules.nets != null && netNo > 0) ? board.rules.nets.get(netNo) : null;
       NetClass nc = (net != null) ? net.getNetClass() : null;
       int traceHalfWidthPin =
-          (nc != null) ? nc.getTraceHalfWidth(pinLayer) : board.rules.getMinAllowedTraceHalfWidth();
+          (nc != null)
+              ? board.rules.getTraceHalfWidth(netNo, pinLayer)
+              : board.rules.getMinAllowedTraceHalfWidth();
       int traceHalfWidthTarget =
           (nc != null)
-              ? nc.getTraceHalfWidth(targetLayer)
+              ? board.rules.getTraceHalfWidth(netNo, targetLayer)
               : board.rules.getMinAllowedTraceHalfWidth();
 
       int traceClClass =

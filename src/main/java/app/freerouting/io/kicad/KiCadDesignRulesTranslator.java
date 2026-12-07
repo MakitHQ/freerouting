@@ -98,6 +98,13 @@ public final class KiCadDesignRulesTranslator {
   private record ClearanceRule(
       String name, boolean[] layers, KiCadRuleCondition condition, int value, boolean creepage) {}
 
+  /** A minimum track width of a rule, stored as a trace half-width in board units. */
+  private record TrackWidthRule(
+      String name, boolean[] layers, KiCadRuleCondition condition, int minHalfWidth) {}
+
+  private record NetClassPartitionKey(
+      List<Integer> clearanceClasses, List<Integer> minHalfWidths) {}
+
   /** The components with a pad exported as a keepout, in the order found. */
   private final Set<String> padKeepoutComponents = new LinkedHashSet<>();
 
@@ -161,16 +168,20 @@ public final class KiCadDesignRulesTranslator {
     for (String warning : designRules.warnings()) {
       warnings.add(source + ": " + warning);
     }
-    List<ClearanceRule> rules = clearanceRules(designRules);
+    List<ClearanceRule> rules = new ArrayList<>();
+    List<TrackWidthRule> trackWidthRules = new ArrayList<>();
+    extractRules(designRules, rules, trackWidthRules);
     resetSmdToSmdClearance();
     warnImageKeepouts();
     warnDuplicateReferences();
-    if (rules.isEmpty()) {
+    if (rules.isEmpty() && trackWidthRules.isEmpty()) {
       return new Result(0, 0, Map.of(), List.copyOf(warnings));
     }
-    if (!renamed.isEmpty()
-        && rules.stream()
-            .anyMatch(r -> r.condition() != null && r.condition().testsTheFootprint())) {
+    boolean anyFootprintTest =
+        rules.stream().anyMatch(r -> r.condition() != null && r.condition().testsTheFootprint())
+            || trackWidthRules.stream()
+                .anyMatch(r -> r.condition() != null && r.condition().testsTheFootprint());
+    if (!renamed.isEmpty() && anyFootprintTest) {
       warnings.add(
           source
               + ": "
@@ -183,122 +194,126 @@ public final class KiCadDesignRulesTranslator {
     Map<EntityKey, Entity> entities = new LinkedHashMap<>();
     Map<Item, EntityKey> itemEntities = new LinkedHashMap<>();
     collectEntities(entities, itemEntities);
-    warnNamesMatchingNothing(rules, entities.values());
+    warnNamesMatchingNothing(rules, trackWidthRules, entities.values());
 
-    // 2. Cells: entities that every condition treats alike, with the same clearance class; with
-    // creepage rules, the pads apart from the other copper (see customClearance)
-    boolean creepageRules = rules.stream().anyMatch(ClearanceRule::creepage);
-    List<Entity> entityList = new ArrayList<>(entities.values());
-    Map<String, Integer> cellOfSignature = new LinkedHashMap<>();
-    List<Entity> cellRepresentatives = new ArrayList<>();
-    Map<EntityKey, Integer> cellOfEntity = new HashMap<>();
-    for (Entity entity : entityList) {
-      StringBuilder signature = new StringBuilder().append(entity.key().clearanceClass());
-      if (creepageRules) {
-        signature.append(isPad(entity.key().kind()) ? 'P' : 'C');
-      }
-      for (ClearanceRule rule : rules) {
-        signature.append('|');
-        if (rule.condition() != null) {
-          signature.append(rule.condition().signature(entity.item()));
-        }
-      }
-      int cell =
-          cellOfSignature.computeIfAbsent(
-              signature.toString(),
-              s -> {
-                cellRepresentatives.add(entity);
-                return cellRepresentatives.size() - 1;
-              });
-      cellOfEntity.put(entity.key(), cell);
-    }
-
-    // 3. The clearance KiCad requires between two cells, where it differs from the design
-    int cells = cellRepresentatives.size();
-    int[][][] custom = new int[cells][cells][];
-    for (int i = 0; i < cells; i++) {
-      for (int j = i; j < cells; j++) {
-        int[] values =
-            customClearance(rules, cellRepresentatives.get(i), cellRepresentatives.get(j));
-        custom[i][j] = values;
-        custom[j][i] = values;
-      }
-    }
-
-    // 4. Groups of cells with the same clearance class and the same clearances to every cell
-    Map<String, Integer> groupOfSignature = new LinkedHashMap<>();
-    int[] groupOfCell = new int[cells];
-    List<Integer> groupFirstCell = new ArrayList<>();
-    for (int i = 0; i < cells; i++) {
-      StringBuilder signature =
-          new StringBuilder().append(cellRepresentatives.get(i).key().clearanceClass());
-      for (int j = 0; j < cells; j++) {
-        signature.append('|').append(custom[i][j] == null ? "" : Arrays.toString(custom[i][j]));
-      }
-      final int cell = i;
-      groupOfCell[i] =
-          groupOfSignature.computeIfAbsent(
-              signature.toString(),
-              s -> {
-                groupFirstCell.add(cell);
-                return groupFirstCell.size() - 1;
-              });
-    }
-
-    // 5. A new clearance class for each group whose clearances change
-    int groups = groupFirstCell.size();
-    int[] classOfGroup = new int[groups];
     int added = 0;
-    for (int g = 0; g < groups; g++) {
-      int cell = groupFirstCell.get(g);
-      int base = cellRepresentatives.get(cell).key().clearanceClass();
-      boolean changed = false;
-      for (int j = 0; j < cells && !changed; j++) {
-        changed = custom[cell][j] != null;
-      }
-      classOfGroup[g] = changed ? copyClass(base) : base;
-      added += changed ? 1 : 0;
-    }
-    for (int g = 0; g < groups; g++) {
-      for (int h = g; h < groups; h++) {
-        int[] values = custom[groupFirstCell.get(g)][groupFirstCell.get(h)];
-        if (values == null) {
-          continue;
+    Map<EntityKey, Integer> newClass = new HashMap<>();
+    if (!rules.isEmpty()) {
+      // 2. Cells: entities that every condition treats alike, with the same clearance class; with
+      // creepage rules, the pads apart from the other copper (see customClearance)
+      boolean creepageRules = rules.stream().anyMatch(ClearanceRule::creepage);
+      List<Entity> entityList = new ArrayList<>(entities.values());
+      Map<String, Integer> cellOfSignature = new LinkedHashMap<>();
+      List<Entity> cellRepresentatives = new ArrayList<>();
+      Map<EntityKey, Integer> cellOfEntity = new HashMap<>();
+      for (Entity entity : entityList) {
+        StringBuilder signature = new StringBuilder().append(entity.key().clearanceClass());
+        if (creepageRules) {
+          signature.append(isPad(entity.key().kind()) ? 'P' : 'C');
         }
-        for (int layer = 0; layer < layerCount; layer++) {
-          if (values[layer] >= 0) {
-            matrix.setValue(classOfGroup[g], classOfGroup[h], layer, values[layer]);
-            matrix.setValue(classOfGroup[h], classOfGroup[g], layer, values[layer]);
+        for (ClearanceRule rule : rules) {
+          signature.append('|');
+          if (rule.condition() != null) {
+            signature.append(rule.condition().signature(entity.item()));
+          }
+        }
+        int cell =
+            cellOfSignature.computeIfAbsent(
+                signature.toString(),
+                s -> {
+                  cellRepresentatives.add(entity);
+                  return cellRepresentatives.size() - 1;
+                });
+        cellOfEntity.put(entity.key(), cell);
+      }
+
+      // 3. The clearance KiCad requires between two cells, where it differs from the design
+      int cells = cellRepresentatives.size();
+      int[][][] custom = new int[cells][cells][];
+      for (int i = 0; i < cells; i++) {
+        for (int j = i; j < cells; j++) {
+          int[] values =
+              customClearance(rules, cellRepresentatives.get(i), cellRepresentatives.get(j));
+          custom[i][j] = values;
+          custom[j][i] = values;
+        }
+      }
+
+      // 4. Groups of cells with the same clearance class and the same clearances to every cell
+      Map<String, Integer> groupOfSignature = new LinkedHashMap<>();
+      int[] groupOfCell = new int[cells];
+      List<Integer> groupFirstCell = new ArrayList<>();
+      for (int i = 0; i < cells; i++) {
+        StringBuilder signature =
+            new StringBuilder().append(cellRepresentatives.get(i).key().clearanceClass());
+        for (int j = 0; j < cells; j++) {
+          signature.append('|').append(custom[i][j] == null ? "" : Arrays.toString(custom[i][j]));
+        }
+        final int cell = i;
+        groupOfCell[i] =
+            groupOfSignature.computeIfAbsent(
+                signature.toString(),
+                s -> {
+                  groupFirstCell.add(cell);
+                  return groupFirstCell.size() - 1;
+                });
+      }
+
+      // 5. A new clearance class for each group whose clearances change
+      int groups = groupFirstCell.size();
+      int[] classOfGroup = new int[groups];
+      for (int g = 0; g < groups; g++) {
+        int cell = groupFirstCell.get(g);
+        int base = cellRepresentatives.get(cell).key().clearanceClass();
+        boolean changed = false;
+        for (int j = 0; j < cells && !changed; j++) {
+          changed = custom[cell][j] != null;
+        }
+        classOfGroup[g] = changed ? copyClass(base) : base;
+        added += changed ? 1 : 0;
+      }
+      for (int g = 0; g < groups; g++) {
+        for (int h = g; h < groups; h++) {
+          int[] values = custom[groupFirstCell.get(g)][groupFirstCell.get(h)];
+          if (values == null) {
+            continue;
+          }
+          for (int layer = 0; layer < layerCount; layer++) {
+            if (values[layer] >= 0) {
+              matrix.setValue(classOfGroup[g], classOfGroup[h], layer, values[layer]);
+              matrix.setValue(classOfGroup[h], classOfGroup[g], layer, values[layer]);
+            }
           }
         }
       }
-    }
-    Map<EntityKey, Integer> newClass = new HashMap<>();
-    for (Map.Entry<EntityKey, Integer> entry : cellOfEntity.entrySet()) {
-      newClass.put(entry.getKey(), classOfGroup[groupOfCell[entry.getValue()]]);
-    }
+      for (Map.Entry<EntityKey, Integer> entry : cellOfEntity.entrySet()) {
+        newClass.put(entry.getKey(), classOfGroup[groupOfCell[entry.getValue()]]);
+      }
 
-    // 6. The items, and the net classes for the items the router will add
-    for (Map.Entry<Item, EntityKey> entry : itemEntities.entrySet()) {
-      int target = newClass.get(entry.getValue());
-      if (entry.getKey().clearanceClassIndex() != target) {
-        entry.getKey().setClearanceClassIndex(target);
+      // 6. The items, and the net classes for the items the router will add
+      for (Map.Entry<Item, EntityKey> entry : itemEntities.entrySet()) {
+        int target = newClass.get(entry.getValue());
+        if (entry.getKey().clearanceClassIndex() != target) {
+          entry.getKey().setClearanceClassIndex(target);
+        }
+      }
+      if (!padKeepoutComponents.isEmpty()) {
+        List<String> names = new ArrayList<>(padKeepoutComponents);
+        String listed =
+            names.size() <= 10
+                ? String.join(", ", names)
+                : String.join(", ", names.subList(0, 10)) + " and " + (names.size() - 10) + " more";
+        warnings.add(
+            source
+                + ": pads without net exported as keepouts in "
+                + listed
+                + ": the rules apply to these keepouts as to pads without net of unknown number"
+                + " and plating, from the keepout edge, which includes the hole clearance");
       }
     }
-    if (!padKeepoutComponents.isEmpty()) {
-      List<String> names = new ArrayList<>(padKeepoutComponents);
-      String listed =
-          names.size() <= 10
-              ? String.join(", ", names)
-              : String.join(", ", names.subList(0, 10)) + " and " + (names.size() - 10) + " more";
-      warnings.add(
-          source
-              + ": pads without net exported as keepouts in "
-              + listed
-              + ": the rules apply to these keepouts as to pads without net of unknown number and"
-              + " plating, from the keepout edge, which includes the hole clearance");
-    }
-    Map<String, List<String>> split = updateNetClasses(newClass);
+    Map<Integer, int[]> minTrackHalfWidths =
+        trackWidthRules.isEmpty() ? Map.of() : customMinTrackHalfWidths(trackWidthRules);
+    Map<String, List<String>> split = updateNetClasses(newClass, minTrackHalfWidths);
     if (added > 0) {
       board.searchTreeManager.reinsertTreeItems();
     }
@@ -315,8 +330,10 @@ public final class KiCadDesignRulesTranslator {
 
   // ------------------------------------------------------------------------------------------
 
-  private List<ClearanceRule> clearanceRules(KiCadDesignRules designRules) {
-    List<ClearanceRule> result = new ArrayList<>();
+  private void extractRules(
+      KiCadDesignRules designRules,
+      List<ClearanceRule> clearanceOut,
+      List<TrackWidthRule> trackWidthOut) {
     for (KiCadDesignRules.Rule rule : designRules.rules()) {
       String prefix = "rule '" + rule.name() + "': ";
       for (String warning : rule.warnings()) {
@@ -327,13 +344,16 @@ public final class KiCadDesignRulesTranslator {
             prefix
                 + "constraint "
                 + constraint
-                + " not translated (only minimum clearances and creepage are translated)");
+                + " not translated (only minimum clearances, creepage, and track width are"
+                + " translated)");
       }
-      if (rule.clearanceUm() == null && rule.creepageUm() == null) {
+      if (rule.clearanceUm() == null
+          && rule.creepageUm() == null
+          && rule.minTrackWidthUm() == null) {
         continue;
       }
       if (rule.ignored()) {
-        warnings.add(prefix + "severity ignore: the clearance is not relaxed, the rule is skipped");
+        warnings.add(prefix + "severity ignore: the rule is not relaxed, the rule is skipped");
         continue;
       }
       if (rule.creepageUm() != null) {
@@ -375,21 +395,75 @@ public final class KiCadDesignRulesTranslator {
       }
       translatedRules++;
       if (rule.clearanceUm() != null) {
-        result.add(
+        clearanceOut.add(
             new ClearanceRule(
                 rule.name(), layers, rule.condition(), toBoard(rule.clearanceUm()), false));
       }
       if (rule.creepageUm() != null) {
-        result.add(
+        clearanceOut.add(
             new ClearanceRule(
                 rule.name(), layers, rule.condition(), toBoard(rule.creepageUm()), true));
       }
+      if (rule.minTrackWidthUm() != null) {
+        trackWidthOut.add(
+            new TrackWidthRule(
+                rule.name(), layers, rule.condition(), toHalfWidthBoard(rule.minTrackWidthUm())));
+      }
     }
-    return result;
   }
 
   private int toBoard(double micrometres) {
     return (int) Math.ceil(board.communication.physicalToBoard(micrometres, Unit.UM));
+  }
+
+  private int toHalfWidthBoard(double micrometres) {
+    return (int) Math.ceil(board.communication.physicalToBoard(micrometres, Unit.UM) / 2.0);
+  }
+
+  private Map<Integer, int[]> customMinTrackHalfWidths(List<TrackWidthRule> trackWidthRules) {
+    Map<Integer, int[]> result = new HashMap<>();
+    for (int netNo = 1; netNo <= board.rules.nets.maxNetNumber(); netNo++) {
+      Net net = board.rules.nets.get(netNo);
+      if (net == null || net.getNetClass() == null) {
+        continue;
+      }
+      NetClass netClass = net.getNetClass();
+      KiCadRuleCondition.Item trackItem = describe(Kind.TRACE, net, null);
+      Tri[] matches = new Tri[trackWidthRules.size()];
+      for (int r = 0; r < trackWidthRules.size(); r++) {
+        TrackWidthRule rule = trackWidthRules.get(r);
+        matches[r] = rule.condition() == null ? Tri.TRUE : rule.condition().evaluate(trackItem);
+      }
+      int[] perLayer = new int[layerCount];
+      boolean changed = false;
+      for (int layer = 0; layer < layerCount; layer++) {
+        int base = netClass.getMinTraceHalfWidth(layer);
+        boolean designPossible = true;
+        int best = -1;
+        for (int r = 0; r < trackWidthRules.size(); r++) {
+          TrackWidthRule rule = trackWidthRules.get(r);
+          if (!rule.layers()[layer]) {
+            continue;
+          }
+          Tri match = matches[r];
+          if (match == Tri.TRUE) {
+            designPossible = false;
+            best = rule.minHalfWidth();
+          } else if (match == Tri.UNKNOWN) {
+            best = Math.max(best, rule.minHalfWidth());
+          }
+        }
+        int effective = best < 0 ? base : (designPossible ? Math.max(best, base) : best);
+        perLayer[layer] = effective;
+        if (effective != base) {
+          changed = true;
+        }
+      }
+      if (changed) {
+        result.put(netNo, perLayer);
+      }
+    }
+    return result;
   }
 
   /**
@@ -456,14 +530,31 @@ public final class KiCadDesignRulesTranslator {
    * Reports the net classes, nets and footprints named by a condition that exist nowhere in the
    * design: a misspelt or renamed name leaves the rule without effect, and nothing else says so.
    */
-  private void warnNamesMatchingNothing(List<ClearanceRule> rules, Collection<Entity> entities) {
+  private void warnNamesMatchingNothing(
+      List<ClearanceRule> rules,
+      List<TrackWidthRule> trackWidthRules,
+      Collection<Entity> entities) {
     List<KiCadRuleCondition.Item> items = new ArrayList<>();
     for (Entity entity : entities) {
       items.add(entity.item());
     }
-    for (int i = 0; i < rules.size(); i++) {
-      ClearanceRule rule = rules.get(i);
-      if (rule.condition() == null || (i > 0 && rules.get(i - 1).condition() == rule.condition())) {
+    Set<KiCadRuleCondition> checked =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    for (ClearanceRule rule : rules) {
+      if (rule.condition() == null || !checked.add(rule.condition())) {
+        continue;
+      }
+      for (String part : rule.condition().namesMatchingNothing(items)) {
+        warnings.add(
+            "rule '"
+                + rule.name()
+                + "': "
+                + part
+                + " matches no net class, net or footprint of the design (misspelt or renamed?)");
+      }
+    }
+    for (TrackWidthRule rule : trackWidthRules) {
+      if (rule.condition() == null || !checked.add(rule.condition())) {
         continue;
       }
       for (String part : rule.condition().namesMatchingNothing(items)) {
@@ -722,9 +813,10 @@ public final class KiCadDesignRulesTranslator {
   }
 
   /** Points the net classes at the new classes, splitting those whose nets now differ. */
-  private Map<String, List<String>> updateNetClasses(Map<EntityKey, Integer> newClass) {
+  private Map<String, List<String>> updateNetClasses(
+      Map<EntityKey, Integer> newClass, Map<Integer, int[]> minTrackHalfWidths) {
     Map<String, List<String>> split = new LinkedHashMap<>();
-    Map<NetClass, Map<List<Integer>, List<Net>>> partsOfClass = new LinkedHashMap<>();
+    Map<NetClass, Map<NetClassPartitionKey, List<Net>>> partsOfClass = new LinkedHashMap<>();
     for (int netNo = 1; netNo <= board.rules.nets.maxNetNumber(); netNo++) {
       Net net = board.rules.nets.get(netNo);
       if (net == null || net.getNetClass() == null) {
@@ -732,25 +824,34 @@ public final class KiCadDesignRulesTranslator {
       }
       NetClass netClass = net.getNetClass();
       List<Integer> classes = new ArrayList<>();
-      classes.add(newClass.get(key(Kind.TRACE, net, netClass.getTraceClearanceClass())));
-      classes.add(
-          newClass.get(
-              key(Kind.VIA, net, netClass.defaultItemClearanceClasses.get(ItemClass.VIA))));
+      EntityKey traceKey = key(Kind.TRACE, net, netClass.getTraceClearanceClass());
+      classes.add(newClass.getOrDefault(traceKey, traceKey.clearanceClass()));
+      EntityKey defaultViaKey =
+          key(Kind.VIA, net, netClass.defaultItemClearanceClasses.get(ItemClass.VIA));
+      classes.add(newClass.getOrDefault(defaultViaKey, defaultViaKey.clearanceClass()));
       ViaRule viaRule = netClass.getViaRule();
       for (int i = 0; viaRule != null && i < viaRule.viaCount(); i++) {
-        classes.add(newClass.get(key(Kind.VIA, net, viaRule.getVia(i).getClearanceClassIndex())));
+        EntityKey viaKey = key(Kind.VIA, net, viaRule.getVia(i).getClearanceClassIndex());
+        classes.add(newClass.getOrDefault(viaKey, viaKey.clearanceClass()));
       }
+      int[] customMin = minTrackHalfWidths.get(netNo);
+      List<Integer> minWidths = new ArrayList<>(layerCount);
+      for (int layer = 0; layer < layerCount; layer++) {
+        minWidths.add(customMin != null ? customMin[layer] : netClass.getMinTraceHalfWidth(layer));
+      }
+      NetClassPartitionKey partitionKey = new NetClassPartitionKey(classes, minWidths);
       partsOfClass
           .computeIfAbsent(netClass, c -> new LinkedHashMap<>())
-          .computeIfAbsent(classes, c -> new ArrayList<>())
+          .computeIfAbsent(partitionKey, c -> new ArrayList<>())
           .add(net);
     }
-    for (Map.Entry<NetClass, Map<List<Integer>, List<Net>>> entry : partsOfClass.entrySet()) {
+    for (Map.Entry<NetClass, Map<NetClassPartitionKey, List<Net>>> entry :
+        partsOfClass.entrySet()) {
       NetClass original = entry.getKey();
       List<String> names = new ArrayList<>();
       int part = 0;
-      for (Map.Entry<List<Integer>, List<Net>> netsOfPart : entry.getValue().entrySet()) {
-        List<Integer> classes = netsOfPart.getKey();
+      for (Map.Entry<NetClassPartitionKey, List<Net>> netsOfPart : entry.getValue().entrySet()) {
+        NetClassPartitionKey partitionKey = netsOfPart.getKey();
         NetClass target = original;
         if (part > 0) {
           String name = original.getName() + "_" + (part + 1);
@@ -763,7 +864,10 @@ public final class KiCadDesignRulesTranslator {
           target.copySettingsFrom(original);
         }
         names.add(target.getName());
-        applyClasses(original, target, classes);
+        applyClasses(original, target, partitionKey.clearanceClasses());
+        for (int layer = 0; layer < layerCount; layer++) {
+          target.setMinTraceHalfWidth(layer, partitionKey.minHalfWidths().get(layer));
+        }
         if (target != original) {
           for (Net net : netsOfPart.getValue()) {
             net.setClass(target);
