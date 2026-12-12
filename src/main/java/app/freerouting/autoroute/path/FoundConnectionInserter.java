@@ -13,9 +13,11 @@ import app.freerouting.board.model.items.Via;
 import app.freerouting.board.trace.PolylineTrace;
 import app.freerouting.core.library.Padstack;
 import app.freerouting.geometry.planar.FloatPoint;
+import app.freerouting.geometry.planar.IntBox;
 import app.freerouting.geometry.planar.IntPoint;
 import app.freerouting.geometry.planar.Point;
 import app.freerouting.geometry.planar.Polyline;
+import app.freerouting.geometry.planar.Shape;
 import app.freerouting.geometry.planar.TileShape;
 import app.freerouting.logger.FRLogger;
 import app.freerouting.rules.ViaInfo;
@@ -191,9 +193,11 @@ public final class FoundConnectionInserter {
     final double savedEdgeToTurnDist = board.rules.getPinEdgeToTurnDist();
     board.rules.setPinEdgeToTurnDist(-1);
 
-    // Look for pins att the start and the end of trace in case that neckdown is necessary.
+    // Look for pins at the start and the end of trace in case that neckdown is necessary.
     Pin startPin = null;
     Pin endPin = null;
+    Pin startSmdNeckPin = null;
+    Pin endSmdNeckPin = null;
     if (ctrl.withNeckdown) {
       ItemSelectionFilter itemFilter =
           new ItemSelectionFilter(ItemSelectionFilter.SelectableChoices.PINS);
@@ -202,12 +206,21 @@ public final class FoundConnectionInserter {
         Set<Item> pickedItems = this.board.pickItems(currentEndCorner, trace.layer, itemFilter);
         for (Item currentItem : pickedItems) {
           Pin currentPin = (Pin) currentItem;
-          if (currentPin.containsNet(ctrl.netNumber)
-              && currentPin.getCenter().equals(currentEndCorner)) {
+          if (!currentPin.containsNet(ctrl.netNumber)) {
+            continue;
+          }
+          if (currentPin.getCenter().equals(currentEndCorner)) {
             if (i == 0) {
               startPin = currentPin;
             } else {
               endPin = currentPin;
+            }
+          }
+          if (needsProactiveSmdNeckdown(currentPin, trace.layer)) {
+            if (i == 0 && startSmdNeckPin == null) {
+              startSmdNeckPin = currentPin;
+            } else if (i == 1 && endSmdNeckPin == null) {
+              endSmdNeckPin = currentPin;
             }
           }
         }
@@ -221,6 +234,21 @@ public final class FoundConnectionInserter {
     boolean result = true;
     for (int i = 1; i < trace.corners.length; i++) {
       Point[] currentCornerArr = Arrays.copyOfRange(trace.corners, fromCornerNo, i + 1);
+      if (ctrl.withNeckdown
+          && currentCornerArr.length == 2
+          && (startSmdNeckPin != null || endSmdNeckPin != null)
+          && insertProactiveSmdNeckdown(
+              currentCornerArr[0],
+              currentCornerArr[1],
+              trace.layer,
+              netNumbers,
+              fromCornerNo == 0,
+              i == trace.corners.length - 1,
+              startSmdNeckPin,
+              endSmdNeckPin)) {
+        fromCornerNo = i;
+        continue;
+      }
       Polyline insertPolyline = new Polyline(currentCornerArr);
       int maxItemIdBeforeSeg = board.communication.idGenerator.maxGeneratedId();
       Point okPoint =
@@ -716,6 +744,251 @@ public final class FoundConnectionInserter {
             + formatPoint(fromPoint)
             + ", to="
             + formatPoint(targetPoint));
+    return false;
+  }
+
+  /**
+   * Whether {@code pin} is an SMD pad on {@code layer} narrower than the net's nominal trace
+   * width, so a full-width entry would overhang the pad and risk solder-joint thermal imbalance
+   * or tombstoning.
+   */
+  private boolean needsProactiveSmdNeckdown(Pin pin, int layer) {
+    if (pin == null || !pin.isOnLayer(layer) || pin.firstLayer() != pin.lastLayer()) {
+      return false;
+    }
+    int fullHalfWidth = ctrl.traceHalfWidth[layer];
+    int neckHalfWidth = proactiveSmdNeckHalfWidth(pin, layer);
+    if (neckHalfWidth <= 0 || neckHalfWidth >= fullHalfWidth) {
+      return false;
+    }
+    double padMinWidth = pin.getMinWidth(layer);
+    return padMinWidth > 0 && 2.0 * fullHalfWidth > padMinWidth * 1.05;
+  }
+
+  private int proactiveSmdNeckHalfWidth(Pin pin, int layer) {
+    int pinNeck = pin.getTraceNeckdownHalfwidth(layer, ctrl.netNumber);
+    int minAllowed = AutorouteControl.neckHalfWidth(board, ctrl.settings, ctrl.netNumber, layer);
+    return Math.max(pinNeck, minAllowed);
+  }
+
+  private double distanceToPinBox(Pin pin, int layer, Point pt) {
+    Shape padShape = pin.getShapeOnLayer(layer);
+    IntBox box = padShape != null ? padShape.boundingBox() : null;
+    FloatPoint fp = pt.toFloat();
+    if (box == null) {
+      return Math.max(0.0, fp.distance(pin.getCenter().toFloat()) - 0.5 * pin.getMaxWidth(layer));
+    }
+    double dx = Math.max(0.0, Math.max(box.ll.x - fp.x, fp.x - box.ur.x));
+    double dy = Math.max(0.0, Math.max(box.ll.y - fp.y, fp.y - box.ur.y));
+    return Math.hypot(dx, dy);
+  }
+
+  private double proactiveNeckLength(
+      Pin pin, int layer, Point fromPt, Point toPt, int fullHalfWidth) {
+    Shape padShape = pin.getShapeOnLayer(layer);
+    IntBox box = padShape != null ? padShape.boundingBox() : null;
+    FloatPoint a = fromPt.toFloat();
+    FloatPoint b = toPt.toFloat();
+    double dx = b.x - a.x;
+    double dy = b.y - a.y;
+    double len = Math.hypot(dx, dy);
+    double padEdgeDist;
+    if (box != null && len > 1e-6) {
+      double ux = Math.abs(dx) / len;
+      double uy = Math.abs(dy) / len;
+      double halfX = 0.5 * (box.ur.x - box.ll.x);
+      double halfY = 0.5 * (box.ur.y - box.ll.y);
+      double tx = ux > 1e-6 ? halfX / ux : Double.POSITIVE_INFINITY;
+      double ty = uy > 1e-6 ? halfY / uy : Double.POSITIVE_INFINITY;
+      padEdgeDist = Math.min(tx, ty);
+    } else {
+      padEdgeDist = 0.5 * pin.getMaxWidth(layer);
+    }
+    double clearance =
+        this.board.rules.clearanceMatrix.getValue(
+            ctrl.traceClearanceClassIndex, pin.clearanceClassIndex(), layer, true);
+    return padEdgeDist + fullHalfWidth + Math.max(clearance, 0.25 * pin.getMinWidth(layer));
+  }
+
+  private static IntPoint pointAlongAxisOrDiagonal(Point from, Point to, double dist) {
+    if (!(from instanceof IntPoint a) || !(to instanceof IntPoint b)) {
+      return null;
+    }
+    long dx = (long) b.x - a.x;
+    long dy = (long) b.y - a.y;
+    if (dx == 0 && dy == 0) {
+      return null;
+    }
+    if (dx == 0) {
+      long step = Math.round(dist);
+      if (step <= 0 || step >= Math.abs(dy)) {
+        return null;
+      }
+      return new IntPoint(a.x, (int) (a.y + (dy > 0 ? step : -step)));
+    }
+    if (dy == 0) {
+      long step = Math.round(dist);
+      if (step <= 0 || step >= Math.abs(dx)) {
+        return null;
+      }
+      return new IntPoint((int) (a.x + (dx > 0 ? step : -step)), a.y);
+    }
+    if (Math.abs(dx) == Math.abs(dy)) {
+      long step = Math.round(dist / Math.sqrt(2.0));
+      if (step <= 0 || step >= Math.abs(dx)) {
+        return null;
+      }
+      return new IntPoint(
+          (int) (a.x + (dx > 0 ? step : -step)), (int) (a.y + (dy > 0 ? step : -step)));
+    }
+    return null;
+  }
+
+  private boolean insertSingleForcedSegment(
+      Point from, Point to, int halfWidth, int layer, int[] netNumbers) {
+    if (from.equals(to)) {
+      return true;
+    }
+    Point ok =
+        board.insertForcedTraceSegment(
+            from,
+            to,
+            halfWidth,
+            layer,
+            netNumbers,
+            ctrl.traceClearanceClassIndex,
+            ctrl.maxShoveTraceRecursionDepth,
+            ctrl.maxShoveViaRecursionDepth,
+            ctrl.maxSpringOverRecursionDepth,
+            Integer.MAX_VALUE,
+            ctrl.pullTightAccuracy,
+            true,
+            null);
+    return ok != null && ok.equals(to);
+  }
+
+  /**
+   * Proactively narrows trace entries into narrower SMD pads so wide power/trunk traces do not
+   * overhang fine-pitch IC pins or small passives even when no neighboring-net obstacle blocks a
+   * full-width insertion. Rolls back completely on failure so the standard collision-driven path
+   * can take over.
+   */
+  private boolean insertProactiveSmdNeckdown(
+      Point fromCorner,
+      Point toCorner,
+      int layer,
+      int[] netNumbers,
+      boolean isFirstSegment,
+      boolean isLastSegment,
+      Pin startSmdNeckPin,
+      Pin endSmdNeckPin) {
+    int fullHalfWidth = ctrl.traceHalfWidth[layer];
+    double segLen = fromCorner.toFloat().distance(toCorner.toFloat());
+    if (segLen <= 1.0) {
+      return false;
+    }
+
+    double startNeckLen = 0.0;
+    int startNeckHw = fullHalfWidth;
+    if (startSmdNeckPin != null) {
+      int hw = proactiveSmdNeckHalfWidth(startSmdNeckPin, layer);
+      if (isFirstSegment) {
+        startNeckLen = proactiveNeckLength(startSmdNeckPin, layer, fromCorner, toCorner, fullHalfWidth);
+        startNeckHw = hw;
+      } else {
+        double clearance =
+            this.board.rules.clearanceMatrix.getValue(
+                ctrl.traceClearanceClassIndex, startSmdNeckPin.clearanceClassIndex(), layer, true);
+        double distFromPad = distanceToPinBox(startSmdNeckPin, layer, fromCorner);
+        if (distFromPad < fullHalfWidth && distFromPad <= hw + clearance) {
+          startNeckLen = Math.max(clearance, fullHalfWidth + clearance - distFromPad);
+          startNeckHw = hw;
+        }
+      }
+    }
+
+    double endNeckLen = 0.0;
+    int endNeckHw = fullHalfWidth;
+    if (endSmdNeckPin != null) {
+      int hw = proactiveSmdNeckHalfWidth(endSmdNeckPin, layer);
+      if (isLastSegment) {
+        endNeckLen = proactiveNeckLength(endSmdNeckPin, layer, toCorner, fromCorner, fullHalfWidth);
+        endNeckHw = hw;
+      } else {
+        double clearance =
+            this.board.rules.clearanceMatrix.getValue(
+                ctrl.traceClearanceClassIndex, endSmdNeckPin.clearanceClassIndex(), layer, true);
+        double distFromPad = distanceToPinBox(endSmdNeckPin, layer, toCorner);
+        if (distFromPad < fullHalfWidth && distFromPad <= hw + clearance) {
+          endNeckLen = Math.max(clearance, fullHalfWidth + clearance - distFromPad);
+          endNeckHw = hw;
+        }
+      }
+    }
+
+    boolean needStart = startNeckLen > 0.0 && startNeckHw < fullHalfWidth;
+    boolean needEnd = endNeckLen > 0.0 && endNeckHw < fullHalfWidth;
+    if (!needStart && !needEnd) {
+      return false;
+    }
+
+    board.generateSnapshot();
+    boolean ok;
+    if (needStart && needEnd) {
+      if (segLen > startNeckLen + endNeckLen) {
+        IntPoint s1 = pointAlongAxisOrDiagonal(fromCorner, toCorner, startNeckLen);
+        IntPoint s2 = pointAlongAxisOrDiagonal(toCorner, fromCorner, endNeckLen);
+        if (s1 != null && s2 != null && !s1.equals(s2)) {
+          ok =
+              insertSingleForcedSegment(fromCorner, s1, startNeckHw, layer, netNumbers)
+                  && insertSingleForcedSegment(s1, s2, fullHalfWidth, layer, netNumbers)
+                  && insertSingleForcedSegment(s2, toCorner, endNeckHw, layer, netNumbers);
+        } else {
+          ok = false;
+        }
+      } else {
+        IntPoint mid = pointAlongAxisOrDiagonal(fromCorner, toCorner, segLen * 0.5);
+        if (mid != null) {
+          ok =
+              insertSingleForcedSegment(fromCorner, mid, startNeckHw, layer, netNumbers)
+                  && insertSingleForcedSegment(mid, toCorner, endNeckHw, layer, netNumbers);
+        } else {
+          ok = insertSingleForcedSegment(fromCorner, toCorner, Math.min(startNeckHw, endNeckHw), layer, netNumbers);
+        }
+      }
+    } else if (needStart) {
+      if (segLen <= startNeckLen) {
+        ok = insertSingleForcedSegment(fromCorner, toCorner, startNeckHw, layer, netNumbers);
+      } else {
+        IntPoint split = pointAlongAxisOrDiagonal(fromCorner, toCorner, startNeckLen);
+        if (split != null) {
+          ok =
+              insertSingleForcedSegment(fromCorner, split, startNeckHw, layer, netNumbers)
+                  && insertSingleForcedSegment(split, toCorner, fullHalfWidth, layer, netNumbers);
+        } else {
+          ok = false;
+        }
+      }
+    } else {
+      if (segLen <= endNeckLen) {
+        ok = insertSingleForcedSegment(fromCorner, toCorner, endNeckHw, layer, netNumbers);
+      } else {
+        IntPoint split = pointAlongAxisOrDiagonal(toCorner, fromCorner, endNeckLen);
+        if (split != null) {
+          ok =
+              insertSingleForcedSegment(fromCorner, split, fullHalfWidth, layer, netNumbers)
+                  && insertSingleForcedSegment(split, toCorner, endNeckHw, layer, netNumbers);
+        } else {
+          ok = false;
+        }
+      }
+    }
+
+    if (ok) {
+      board.popSnapshot();
+      return true;
+    }
+    board.undo(null);
     return false;
   }
 
