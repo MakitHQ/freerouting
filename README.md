@@ -7,8 +7,8 @@
 > [!NOTE]
 > **MakitHQ Modified Version Notice (GPL-3.0 Section 5(a))**
 >
-> Modified by MakitHQ on 2026-12-07 from upstream Freerouting `v2.6.0` (`aa7d6c0a0dc8b2e861fe20a501839ac5a6a79519`).
-> This fork adds per-net-class minimum trace width enforcement (`min_width` in Specctra DSN/rules and `track_width (min ...)` in KiCad `.kicad_dru` custom design rules) so automatic pad-entry and fanout neckdown honor per-net width floors.
+> Modified by MakitHQ on 2026-12-12 from upstream Freerouting `v2.6.0` (`aa7d6c0a0dc8b2e861fe20a501839ac5a6a79519`).
+> This fork adds per-net-class minimum trace width enforcement (`min_width` in Specctra DSN/rules and `track_width (min ...)` in KiCad `.kicad_dru` custom design rules) and proactive SMD pad-entry neckdown so automatic pad-entry and fanout neckdown honor per-net width floors without overhanging narrow SMD pads.
 > This modified work remains licensed under the GNU General Public License, version 3 (see [LICENSE](LICENSE)).
 
 <p align="center">
